@@ -132,6 +132,14 @@ def handle(method: str, path: str, body: dict | None, cookies: dict, headers: di
     from services import API_MAP
     for slug, modname in API_MAP.items():
         base = f"/api/{slug}"
+        # 烘焙批开批页票夹：只挂已入档（正式）生豆，草稿不进焙房票夹
+        if slug == "batches" and path == base + "/eligible-beans" and method == "GET":
+            try:
+                require_login(req)
+            except PermissionError:
+                return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+            svc = import_module(f"services.{modname}")
+            return json_bytes({"items": svc.eligible_beans()}) + (None, None, None)
         if path == base and method == "GET":
             try:
                 require_login(req)

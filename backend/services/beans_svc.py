@@ -6,6 +6,12 @@ from typing import Any
 
 from db import audit, connect, now_iso
 
+# 入档命运钉死：只有“正式”态生豆算已入档，可压进焙房票夹；
+# 草稿/失败/各类试档一律留在生豆册，下游烘焙写口不得读取。
+ARCHIVED_STATUS = "正式"
+# 试/草稿类档：未走完入档流程，禁止开烘焙批
+NON_ARCHIVED_TRIAL = {"草稿", "试焙", "试煮", "试凝", "试拆", "试配"}
+
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
     with connect() as conn:
@@ -17,6 +23,33 @@ def get_item(item_id: int) -> dict[str, Any] | None:
     with connect() as conn:
         r = conn.execute("SELECT * FROM green_bean WHERE id=?", (item_id,)).fetchone()
     return dict(r) if r else None
+
+
+def get_by_lot(bean_lot: str) -> dict[str, Any] | None:
+    """按生豆号查生豆册详情（联读门闩按号核入档命运）。"""
+    if bean_lot in (None, ""):
+        return None
+    with connect() as conn:
+        r = conn.execute(
+            "SELECT * FROM green_bean WHERE bean_lot=? ORDER BY id DESC LIMIT 1",
+            (bean_lot,),
+        ).fetchone()
+    return dict(r) if r else None
+
+
+def archived_lots(limit: int = 500) -> list[dict[str, Any]]:
+    """开批页只读集合：仅已入档（正式）生豆，草稿影子不混入。"""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM green_bean WHERE status=? ORDER BY id DESC LIMIT ?",
+            (ARCHIVED_STATUS, limit),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def is_archived(bean_lot: str) -> bool:
+    bean = get_by_lot(bean_lot)
+    return bool(bean) and str(bean.get("status")) == ARCHIVED_STATUS
 
 
 def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:

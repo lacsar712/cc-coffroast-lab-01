@@ -2,9 +2,37 @@
 """咖啡烘焙曲线台 · 烘焙批（渥堆/F0/扣留匣/放行证/轧染/切向/波美 禁同骨）。"""
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 from db import audit, connect, now_iso
+from services import beans_svc
+
+
+def _reject(bean_lot: str, reason: str, actor: str) -> None:
+    """拒因钉入焙房账册（audit_log），列表/详情/账册三面联读可查。"""
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO audit_log(table_name, row_id, action, detail, actor, created_at) "
+            "VALUES (?,?,?,?,?,?)",
+            ("roast_batch", 0, "create_rejected", f"烘焙批开批拒绝|bean_lot={bean_lot}|{reason}", actor, now_iso()),
+        )
+        conn.commit()
+
+
+def _ensure_bean_archived(bean_lot: str, actor: str) -> dict[str, Any]:
+    """门闩：生豆未入档不许开烘焙批，拒回刷。返回已入档生豆行。"""
+    bean = beans_svc.get_by_lot(bean_lot)
+    if bean is None:
+        reason = f"生豆号 {bean_lot} 未入生豆册，未入档禁开烘焙批"
+        _reject(bean_lot, reason, actor)
+        raise ValueError(reason)
+    status = str(bean.get("status") or "")
+    if status != beans_svc.ARCHIVED_STATUS:
+        reason = f"生豆号 {bean_lot} 当前为{status}（未入档），禁开烘焙批；须先转为{beans_svc.ARCHIVED_STATUS}"
+        _reject(bean_lot, reason, actor)
+        raise ValueError(reason)
+    return bean
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
@@ -36,15 +64,24 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     data["created_at"] = now_iso()
     data["updated_at"] = now_iso()
     data["actor"] = actor or data.get("actor") or "system"
+    # 炉门闩：开烘前先钉入档命运，草稿/失败/不存在生豆一律拒回刷
+    _ensure_bean_archived(str(data.get("bean_lot")), data["actor"])
     cols = ['batch_no', 'bean_lot', 'charge_kg', 'status', 'note', 'actor', 'created_at', 'updated_at']
     values = [data.get(c) for c in cols]
     ph = ", ".join("?" for _ in cols)
     with connect() as conn:
-        cur = conn.execute(
-            "INSERT INTO roast_batch (" + ", ".join(cols) + ") VALUES (" + ph + ")",
-            values,
-        )
-        conn.commit()
+        try:
+            cur = conn.execute(
+                "INSERT INTO roast_batch (" + ", ".join(cols) + ") VALUES (" + ph + ")",
+                values,
+            )
+            conn.commit()
+        except sqlite3.IntegrityError:
+            # 同一生豆号双端抢开批：唯一约束兜住第二写，拒因留痕，禁止双写
+            reason = f"生豆号 {data.get('bean_lot')} 已挂烘焙批，同生豆号不得双写开批"
+            conn.rollback()
+            _reject(str(data.get("bean_lot")), reason, data["actor"])
+            raise ValueError(reason)
         item_id = int(cur.lastrowid)
     audit("roast_batch", item_id, "create", "烘焙批写入", actor)
     item = get_item(item_id)
@@ -91,13 +128,19 @@ def summarize() -> dict[str, Any]:
     return {"title": "烘焙批", "total": len(rows), "by_status": by}
 
 
+def eligible_beans() -> list[dict[str, Any]]:
+    """开批页票夹：只挂已入档（正式）生豆集合，草稿不进焙房票夹。"""
+    return beans_svc.archived_lots()
+
+
 def page_bundle() -> dict[str, Any]:
     return {
         "service": "batches_svc.py",
         "title": "烘焙批",
         "table": "roast_batch",
         "summary": summarize(),
-        "note": "烘焙批写口只服务本工序；下游可读须走 roast_gate 联读。",
+        "eligible_beans": eligible_beans(),
+        "note": "烘焙批写口只服务本工序；开批票夹只挂已入档生豆，下游可读须走 roast_gate 联读。",
         "key_field": "batch_no",
     }
 

@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS green_bean(
 CREATE TABLE IF NOT EXISTS roast_batch(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   batch_no TEXT NOT NULL,
-  bean_lot TEXT NOT NULL,
+  bean_lot TEXT NOT NULL UNIQUE,
   charge_kg REAL NOT NULL,
   status TEXT NOT NULL,
   note TEXT,
@@ -116,14 +116,22 @@ def now_iso() -> str:
 
 def connect() -> sqlite3.Connection:
     DATA.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
+    # 并发抢开批时让后来者等待锁，而非立即抛 database is locked
+    conn.execute("PRAGMA busy_timeout=30000")
     return conn
 
 
 def ensure_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+        # 存量库迁移：CREATE TABLE IF NOT EXISTS 不会改既有表结构，
+        # 这里对 roast_batch.bean_lot 补唯一索引，钉死“同生豆号不得双写开批”。
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_roast_batch_bean_lot "
+            "ON roast_batch(bean_lot)"
+        )
         conn.commit()
 
 

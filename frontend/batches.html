@@ -22,14 +22,21 @@
     </section>
     <section class="card">
       <h2>本工序写入</h2>
+      <p class="muted">死规矩：生豆未入档（非正式）不许开烘焙批。生豆号票夹只挂已入档集合，草稿生豆不可选、硬提会被拒回刷。</p>
       <form id="action-form" class="grid-form" data-write-only>
         <label>batch_no<input name="batch_no" type="text" required /></label>
-        <label>bean_lot<input name="bean_lot" type="text" required /></label>
+        <label>bean_lot（仅已入档）
+          <select name="bean_lot" id="bean-lot-select" required></select>
+        </label>
         <label>charge_kg<input name="charge_kg" type="number" required /></label>
         <label>status<input name="status" type="text" required /></label>
         <label>note<input name="note" type="text" /></label>
         <button type="submit" data-write-only>提交写入</button>
       </form>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>可开批生豆票夹（已入档只读集合）</h2><button type="button" id="btn-eligible">刷新生豆票夹</button></div>
+      <div id="eligible-box" class="muted">加载中…</div>
     </section>
     <section class="card">
       <h2>工序汇总</h2>
